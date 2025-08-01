@@ -1,130 +1,135 @@
-/**
- * Sample React Native App
- * https://github.com/facebook/react-native
- *
- * @format
- */
-
-import React from 'react';
-import type {PropsWithChildren} from 'react';
+import React, {useEffect, useState} from 'react';
 import {
-  ScrollView,
-  StatusBar,
-  StyleSheet,
-  Text,
-  useColorScheme,
   View,
+  Text,
+  ActivityIndicator,
+  StyleSheet,
+  TouchableOpacity,
 } from 'react-native';
+import AudioRecorderPlayer from 'react-native-audio-recorder-player';
+import {SafeAreaProvider, SafeAreaView} from 'react-native-safe-area-context';
+import {formatTime} from './utils/formatTime';
+import {transcribeAudio} from './api';
+import {getUint8ArrayFromPath} from './utils/getUint8ArrayFromPath';
+import StopIcon from './assets/icons/StopIcon';
+import PlayIcon from './assets/icons/PlayIcon';
 
-import {
-  Colors,
-  DebugInstructions,
-  Header,
-  LearnMoreLinks,
-  ReloadInstructions,
-} from 'react-native/Libraries/NewAppScreen';
-
-type SectionProps = PropsWithChildren<{
-  title: string;
-}>;
-
-function Section({children, title}: SectionProps): React.JSX.Element {
-  const isDarkMode = useColorScheme() === 'dark';
-  return (
-    <View style={styles.sectionContainer}>
-      <Text
-        style={[
-          styles.sectionTitle,
-          {
-            color: isDarkMode ? Colors.white : Colors.black,
-          },
-        ]}>
-        {title}
-      </Text>
-      <Text
-        style={[
-          styles.sectionDescription,
-          {
-            color: isDarkMode ? Colors.light : Colors.dark,
-          },
-        ]}>
-        {children}
-      </Text>
-    </View>
-  );
-}
+const audioRecorderPlayer = new AudioRecorderPlayer();
 
 function App(): React.JSX.Element {
-  const isDarkMode = useColorScheme() === 'dark';
+  const [isRecording, setIsRecording] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
+  const [textFromSpeech, setTextFromSpeech] = useState('');
+  const [displayedText, setDisplayedText] = useState('');
+  const [textIndex, setTextIndex] = useState(0);
+  const [recordTime, setRecordTime] = useState('00:00');
 
-  const backgroundStyle = {
-    backgroundColor: isDarkMode ? Colors.darker : Colors.lighter,
+  useEffect(() => {
+    if (textIndex < textFromSpeech.length) {
+      const timeout = setTimeout(() => {
+        setDisplayedText(prev => prev + textFromSpeech[textIndex]);
+        setTextIndex(prev => prev + 1);
+      }, 50);
+
+      return () => {
+        clearTimeout(timeout);
+      };
+    }
+  }, [textIndex, textFromSpeech]);
+
+  const onStartRecord = async () => {
+    setErrorMessage('');
+    setIsLoading(true);
+
+    try {
+      await audioRecorderPlayer.startRecorder();
+      audioRecorderPlayer.addRecordBackListener(e => {
+        setRecordTime(formatTime(e.currentPosition));
+      });
+      setIsRecording(true);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error';
+      setErrorMessage(`Failed to start recording: ${message}`);
+    } finally {
+      setIsLoading(false);
+    }
   };
 
-  /*
-   * To keep the template simple and small we're adding padding to prevent view
-   * from rendering under the System UI.
-   * For bigger apps the recommendation is to use `react-native-safe-area-context`:
-   * https://github.com/AppAndFlow/react-native-safe-area-context
-   *
-   * You can read more about it here:
-   * https://github.com/react-native-community/discussions-and-proposals/discussions/827
-   */
-  const safePadding = '5%';
+  const onStopRecord = async () => {
+    setErrorMessage('');
+    setIsLoading(true);
+
+    try {
+      const path = await audioRecorderPlayer.stopRecorder();
+      const uint8Array = await getUint8ArrayFromPath(path);
+      const audioData = Array.from(uint8Array);
+      const generatedText = await transcribeAudio(audioData);
+
+      setTextFromSpeech(generatedText);
+      setDisplayedText('');
+      setTextIndex(0);
+
+      audioRecorderPlayer.removeRecordBackListener();
+
+      setIsRecording(false);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error';
+      setErrorMessage(`Failed to stop recording: ${message}`);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const recordButton = isRecording ? (
+    <TouchableOpacity disabled={isLoading} onPress={onStopRecord}>
+      <StopIcon />
+    </TouchableOpacity>
+  ) : (
+    <TouchableOpacity disabled={isLoading} onPress={onStartRecord}>
+      <PlayIcon />
+    </TouchableOpacity>
+  );
 
   return (
-    <View style={backgroundStyle}>
-      <StatusBar
-        barStyle={isDarkMode ? 'light-content' : 'dark-content'}
-        backgroundColor={backgroundStyle.backgroundColor}
-      />
-      <ScrollView
-        style={backgroundStyle}>
-        <View style={{paddingRight: safePadding}}>
-          <Header/>
+    <SafeAreaProvider>
+      <SafeAreaView style={styles.container}>
+        <View style={styles.wrapper}>
+          <Text style={styles.title}>{recordTime}</Text>
+          {recordButton}
+          {isLoading && <ActivityIndicator />}
+          {errorMessage ? (
+            <Text style={styles.errorText}>{errorMessage}</Text>
+          ) : (
+            <Text style={styles.subTitle}>{displayedText}</Text>
+          )}
         </View>
-        <View
-          style={{
-            backgroundColor: isDarkMode ? Colors.black : Colors.white,
-            paddingHorizontal: safePadding,
-            paddingBottom: safePadding,
-          }}>
-          <Section title="Step One">
-            Edit <Text style={styles.highlight}>App.tsx</Text> to change this
-            screen and then come back to see your edits.
-          </Section>
-          <Section title="See Your Changes">
-            <ReloadInstructions />
-          </Section>
-          <Section title="Debug">
-            <DebugInstructions />
-          </Section>
-          <Section title="Learn More">
-            Read the docs to discover what to do next:
-          </Section>
-          <LearnMoreLinks />
-        </View>
-      </ScrollView>
-    </View>
+      </SafeAreaView>
+    </SafeAreaProvider>
   );
 }
 
 const styles = StyleSheet.create({
-  sectionContainer: {
-    marginTop: 32,
-    paddingHorizontal: 24,
+  container: {
+    backgroundColor: '#F6EEE3',
+    flex: 1,
   },
-  sectionTitle: {
-    fontSize: 24,
+  wrapper: {
+    padding: 20,
+    alignItems: 'center',
+  },
+  title: {
+    fontSize: 48,
     fontWeight: '600',
   },
-  sectionDescription: {
-    marginTop: 8,
-    fontSize: 18,
-    fontWeight: '400',
+  subTitle: {
+    fontSize: 24,
+    fontFamily: 'CourierPrime-Regular',
   },
-  highlight: {
-    fontWeight: '700',
+  errorText: {
+    fontSize: 24,
+    fontFamily: 'CourierPrime-Regular',
+    color: 'red',
   },
 });
 
